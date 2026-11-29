@@ -13,6 +13,8 @@ export const ONDAS = [
 ];
 
 export const PARAMS_DEF = {
+  // Motor: 'sint' (osciladores) o 'gm' (muestras reales General MIDI)
+  motor: 'sint', gmProg: 0, gmBanco: 'FluidR3_GM', gmNivel: 0.8, gmTransp: 0, gmFino: 0,
   // Oscilador 1
   o1Onda: 'sawtooth', o1Oct: 0, o1Semi: 0, o1Fino: 0, o1Nivel: 0.7,
   o1Voces: 1, o1Detune: 18, o1Ancho: 0.7,
@@ -130,6 +132,41 @@ class Voz {
     this.mezcla.gain.value = 0.5;
     this.mezcla.connect(this.f1);
 
+    this.osc1 = []; this.osc2 = []; this.fmG = null; this.g1 = null; this.g2 = null;
+    const muestras = p.motor === 'gm' ? muestrasListas(p.gmBanco, p.gmProg) : null;
+    if (muestras) this.armarMuestra(muestras, nota, t);
+    else this.armarOsciladores(f, t, freqDesde);
+
+    // Envolventes
+    this.pico = (1 - p.velAmp) + p.velAmp * vel;
+    this.envFiltroCents = p.envFiltro * 6000;
+    this.atacar(t);
+
+    for (const o of this.oscs) o.start(t);
+    for (const r of this.fuentes) r.start(t, Math.random());
+  }
+
+  // Instrumento real (muestras General MIDI)
+  armarMuestra(m, nota, t) {
+    const s = this.s, ctx = s.ctx, p = s.p;
+    const n = nota + (p.gmTransp | 0);
+    let cerca = m.notas[0];
+    for (const x of m.notas) if (Math.abs(x - n) < Math.abs(cerca - n)) cerca = x;
+    const src = ctx.createBufferSource();
+    src.buffer = m.bufs.get(cerca);
+    src.detune.value = (n - cerca) * 100 + p.gmFino;
+    this.cerca = cerca;
+    s.bendFuente.connect(src.detune);
+    s.lfoTonoG.connect(src.detune);
+    this.gMuestra = ctx.createGain();
+    this.gMuestra.gain.value = p.gmNivel * 2.2;
+    src.connect(this.gMuestra); this.gMuestra.connect(this.mezcla);
+    this.oscs.push(src);
+  }
+
+  // Sintetizador: osciladores, sub y ruido
+  armarOsciladores(f, t, freqDesde) {
+    const s = this.s, ctx = s.ctx, p = s.p;
     // --- Oscilador 2 (se crea primero porque puede modular al 1) ---
     this.g2 = ctx.createGain();
     this.g2.gain.value = p.o2Nivel;
@@ -211,13 +248,6 @@ class Voz {
       this.ruido = r; this.gRuido = g; this.fuentes.push(r);
     }
 
-    // Envolventes
-    this.pico = (1 - p.velAmp) + p.velAmp * vel;
-    this.envFiltroCents = p.envFiltro * 6000;
-    this.atacar(t);
-
-    for (const o of this.oscs) o.start(t);
-    for (const r of this.fuentes) r.start(t, Math.random());
   }
 
   corteBase() {
@@ -251,6 +281,12 @@ class Voz {
     const p = this.s.p;
     const f = mtof(nota);
     const tg = Math.max(p.glide, 0.003);
+    if (this.gMuestra) {
+      this.oscs[0].detune.setTargetAtTime((nota + (p.gmTransp | 0) - this.cerca) * 100 + p.gmFino, t, tg / 3);
+      this.nota = nota;
+      if (retrig) this.atacar(t);
+      return;
+    }
     for (const o of this.oscs) {
       o.frequency.cancelScheduledValues(t);
       o.frequency.setTargetAtTime(f, t, tg / 3);
@@ -318,8 +354,9 @@ class Voz {
       if (this.f2) this.f2.Q.setTargetAtTime(q, t, 0.02);
     } else if (k === 'filtroTipo') {
       this.f1.type = p.filtroTipo; if (this.f2) this.f2.type = p.filtroTipo;
-    } else if (k === 'o1Nivel') this.g1.gain.setTargetAtTime(p.o1Nivel, t, 0.02);
-    else if (k === 'o2Nivel') this.g2.gain.setTargetAtTime(p.o2Nivel, t, 0.02);
+    } else if (k === 'gmNivel' && this.gMuestra) this.gMuestra.gain.setTargetAtTime(p.gmNivel * 2.2, t, 0.02);
+    else if (k === 'o1Nivel' && this.g1) this.g1.gain.setTargetAtTime(p.o1Nivel, t, 0.02);
+    else if (k === 'o2Nivel' && this.g2) this.g2.gain.setTargetAtTime(p.o2Nivel, t, 0.02);
     else if (k === 'subNivel' && this.gSub) this.gSub.gain.setTargetAtTime(p.subNivel * 0.8, t, 0.02);
     else if (k === 'ruido' && this.gRuido) this.gRuido.gain.setTargetAtTime(p.ruido * 0.6, t, 0.02);
     else if (k === 'fm' && this.fmG) this.fmG.gain.setTargetAtTime(p.fm * p.fm * mtof(this.nota) * 10, t, 0.02);
@@ -486,7 +523,12 @@ export class Sintetizador {
     this.aplicarTodo();
   }
 
+  precargar() {
+    if (this.p.motor === 'gm') cargarMuestras(this.ctx, this.p.gmBanco, this.p.gmProg).catch(() => { });
+  }
+
   aplicarTodo() {
+    this.precargar();
     this.efectos.aplicar(this.p, this.bpm);
     this.aplicarLfo();
     const t = this.ctx.currentTime;
@@ -514,6 +556,7 @@ export class Sintetizador {
     this.p[k] = v;
     if (['dist', 'coro', 'coroVel', 'coroProf', 'eco', 'ecoTiempo', 'ecoRealim', 'ecoTono', 'reverb', 'revTam', 'eqGraves', 'eqAgudos'].includes(k)) this.efectos.aplicar(this.p, this.bpm);
     else if (k.startsWith('lfo') || k.startsWith('mod')) this.aplicarLfo();
+    else if (k === 'motor' || k === 'gmProg' || k === 'gmBanco') this.precargar();
     else if (k === 'volumen') this.salida.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
     else if (k === 'paneo' && this.paneo.pan) this.paneo.pan.setTargetAtTime(v, this.ctx.currentTime, 0.02);
     else for (const voz of this.voces) if (!voz.soltada) voz.actualizar(k);
@@ -625,7 +668,7 @@ export const PRESETS = {
   'Bajo Moog': { modo: 'mono', o1Onda: 'sawtooth', o1Oct: -1, o2Onda: 'square', o2Oct: -1, o2Fino: -6, o2Nivel: 0.5, subNivel: 0.4, pendiente: 24, corte: 420, reso: 4, envFiltro: 0.45, fD: 0.3, fS: 0.15, aS: 0.9, aR: 0.12, dist: 0.12, reverb: 0.03, glide: 0.02 },
   'Pad cálido': { o1Onda: 'sawtooth', o1Voces: 5, o1Detune: 16, o2Onda: 'triangle', o2Oct: 1, o2Nivel: 0.3, pendiente: 24, corte: 1300, reso: 1.2, envFiltro: 0.25, fA: 1.2, fD: 1.5, fS: 0.5, fR: 2, aA: 0.9, aD: 1, aS: 0.85, aR: 2.2, lfoFiltro: 250, lfoVel: 0.3, coro: 0.5, reverb: 0.45, revTam: 4.5, velAmp: 0.3 },
   'Cuerdas analógicas': { o1Onda: 'sawtooth', o1Voces: 4, o1Detune: 12, o2Onda: 'sawtooth', o2Fino: -9, o2Nivel: 0.5, corte: 2600, reso: 0.7, envFiltro: 0.1, aA: 0.35, aD: 0.5, aS: 0.9, aR: 1.1, coro: 0.7, coroVel: 0.4, reverb: 0.4, revTam: 3.5, lfoTono: 4, lfoVel: 5.5, eqAgudos: -3 },
-  'Piano eléctrico FM': { o1Onda: 'sine', o2Onda: 'sine', o2Oct: 1, o2Semi: 7, o2Fino: 0, o2Nivel: 0.05, fm: 0.32, filtroTipo: 'lowpass', corte: 6000, reso: 0.5, envFiltro: 0, aA: 0.002, aD: 1.8, aS: 0.15, aR: 0.6, velAmp: 0.85, coro: 0.35, coroVel: 1.5, reverb: 0.2, lfoAmp: 0.12, lfoVel: 4.5 },
+  'Piano eléctrico FM': { o1Nivel: 1, volumen: 1, o1Onda: 'sine', o2Onda: 'sine', o2Oct: 1, o2Semi: 7, o2Fino: 0, o2Nivel: 0.05, fm: 0.32, filtroTipo: 'lowpass', corte: 6000, reso: 0.5, envFiltro: 0, aA: 0.002, aD: 1.8, aS: 0.15, aR: 0.6, velAmp: 0.85, coro: 0.35, coroVel: 1.5, reverb: 0.2, lfoAmp: 0.12, lfoVel: 4.5 },
   'Campanas de cristal': { o1Onda: 'sine', o2Onda: 'sine', o2Oct: 2, o2Semi: 2, o2Fino: 14, o2Nivel: 0, fm: 0.42, corte: 9000, envFiltro: 0, aA: 0.002, aD: 2.5, aS: 0, aR: 2.5, eco: 0.3, ecoTiempo: '1/4.', reverb: 0.5, revTam: 4 },
   'Órgano de rock': { o1Onda: 'organo', o2Onda: 'organo', o2Oct: 1, o2Nivel: 0.3, corte: 7000, envFiltro: 0, aA: 0.004, aD: 0.1, aS: 1, aR: 0.06, velAmp: 0, dist: 0.2, coro: 0.6, coroVel: 6.5, coroProf: 0.3, reverb: 0.18 },
   'Lead cuadrado 8-bit': { modo: 'legato', glide: 0.04, o1Onda: 'pulso', o2Onda: 'square', o2Oct: 1, o2Nivel: 0.15, corte: 8000, envFiltro: 0, aA: 0.002, aD: 0.1, aS: 0.9, aR: 0.05, lfoTono: 0, modDestino: 'vibrato', eco: 0.2, ecoTiempo: '1/8', reverb: 0.1 },
@@ -662,3 +705,147 @@ export function presetAleatorio() {
     reverb: r(0, 0.5), revTam: r(1, 5)
   };
 }
+
+// ============================================================
+//  Instrumentos reales: muestras General MIDI
+//  (bancos libres de gleitz/midi-js-soundfonts, se bajan al usarlos)
+// ============================================================
+export const BANCOS = [
+  ['FluidR3_GM', 'FluidR3 (liviano, carga rápido)'],
+  ['MusyngKite', 'Musyng Kite (alta calidad, más pesado)'],
+  ['FatBoy', 'FatBoy (cálido)']
+];
+const URL_BANCOS = 'https://gleitz.github.io/midi-js-soundfonts/';
+
+// [nombre de archivo, nombre en castellano] — orden = número de programa MIDI (1 a 128)
+export const GM = [
+  ['acoustic_grand_piano', 'Piano de cola acústico'], ['bright_acoustic_piano', 'Piano acústico brillante'], ['electric_grand_piano', 'Piano de cola eléctrico'], ['honkytonk_piano', 'Piano honky-tonk'],
+  ['electric_piano_1', 'Piano eléctrico 1 (Rhodes)'], ['electric_piano_2', 'Piano eléctrico 2 (DX)'], ['harpsichord', 'Clavecín'], ['clavinet', 'Clavinet'],
+  ['celesta', 'Celesta'], ['glockenspiel', 'Glockenspiel'], ['music_box', 'Cajita de música'], ['vibraphone', 'Vibráfono'],
+  ['marimba', 'Marimba'], ['xylophone', 'Xilofón'], ['tubular_bells', 'Campanas tubulares'], ['dulcimer', 'Dulcémele'],
+  ['drawbar_organ', 'Órgano Hammond'], ['percussive_organ', 'Órgano percusivo'], ['rock_organ', 'Órgano de rock'], ['church_organ', 'Órgano de iglesia'],
+  ['reed_organ', 'Armonio'], ['accordion', 'Acordeón'], ['harmonica', 'Armónica'], ['tango_accordion', 'Bandoneón'],
+  ['acoustic_guitar_nylon', 'Guitarra criolla (nylon)'], ['acoustic_guitar_steel', 'Guitarra acústica (acero)'], ['electric_guitar_jazz', 'Guitarra eléctrica jazz'], ['electric_guitar_clean', 'Guitarra eléctrica limpia'],
+  ['electric_guitar_muted', 'Guitarra eléctrica apagada'], ['overdriven_guitar', 'Guitarra con overdrive'], ['distortion_guitar', 'Guitarra distorsionada'], ['guitar_harmonics', 'Armónicos de guitarra'],
+  ['acoustic_bass', 'Contrabajo acústico'], ['electric_bass_finger', 'Bajo eléctrico (dedos)'], ['electric_bass_pick', 'Bajo eléctrico (púa)'], ['fretless_bass', 'Bajo fretless'],
+  ['slap_bass_1', 'Bajo slap 1'], ['slap_bass_2', 'Bajo slap 2'], ['synth_bass_1', 'Bajo sintetizado 1'], ['synth_bass_2', 'Bajo sintetizado 2'],
+  ['violin', 'Violín'], ['viola', 'Viola'], ['cello', 'Violonchelo'], ['contrabass', 'Contrabajo'],
+  ['tremolo_strings', 'Cuerdas en trémolo'], ['pizzicato_strings', 'Cuerdas pizzicato'], ['orchestral_harp', 'Arpa'], ['timpani', 'Timbales'],
+  ['string_ensemble_1', 'Orquesta de cuerdas 1'], ['string_ensemble_2', 'Orquesta de cuerdas 2'], ['synth_strings_1', 'Cuerdas sintetizadas 1'], ['synth_strings_2', 'Cuerdas sintetizadas 2'],
+  ['choir_aahs', 'Coro «Aah»'], ['voice_oohs', 'Voces «Ooh»'], ['synth_choir', 'Coro sintetizado'], ['orchestra_hit', 'Golpe de orquesta'],
+  ['trumpet', 'Trompeta'], ['trombone', 'Trombón'], ['tuba', 'Tuba'], ['muted_trumpet', 'Trompeta con sordina'],
+  ['french_horn', 'Corno francés'], ['brass_section', 'Sección de metales'], ['synth_brass_1', 'Metales sintetizados 1'], ['synth_brass_2', 'Metales sintetizados 2'],
+  ['soprano_sax', 'Saxo soprano'], ['alto_sax', 'Saxo alto'], ['tenor_sax', 'Saxo tenor'], ['baritone_sax', 'Saxo barítono'],
+  ['oboe', 'Oboe'], ['english_horn', 'Corno inglés'], ['bassoon', 'Fagot'], ['clarinet', 'Clarinete'],
+  ['piccolo', 'Flautín'], ['flute', 'Flauta traversa'], ['recorder', 'Flauta dulce'], ['pan_flute', 'Flauta de Pan'],
+  ['blown_bottle', 'Botella soplada'], ['shakuhachi', 'Shakuhachi'], ['whistle', 'Silbido'], ['ocarina', 'Ocarina'],
+  ['lead_1_square', 'Lead 1 (cuadrada)'], ['lead_2_sawtooth', 'Lead 2 (sierra)'], ['lead_3_calliope', 'Lead 3 (calíope)'], ['lead_4_chiff', 'Lead 4 (chiff)'],
+  ['lead_5_charang', 'Lead 5 (charang)'], ['lead_6_voice', 'Lead 6 (voz)'], ['lead_7_fifths', 'Lead 7 (quintas)'], ['lead_8_bass__lead', 'Lead 8 (bajo + lead)'],
+  ['pad_1_new_age', 'Pad 1 (new age)'], ['pad_2_warm', 'Pad 2 (cálido)'], ['pad_3_polysynth', 'Pad 3 (polisinte)'], ['pad_4_choir', 'Pad 4 (coro)'],
+  ['pad_5_bowed', 'Pad 5 (arco)'], ['pad_6_metallic', 'Pad 6 (metálico)'], ['pad_7_halo', 'Pad 7 (halo)'], ['pad_8_sweep', 'Pad 8 (barrido)'],
+  ['fx_1_rain', 'FX 1 (lluvia)'], ['fx_2_soundtrack', 'FX 2 (banda sonora)'], ['fx_3_crystal', 'FX 3 (cristal)'], ['fx_4_atmosphere', 'FX 4 (atmósfera)'],
+  ['fx_5_brightness', 'FX 5 (brillo)'], ['fx_6_goblins', 'FX 6 (duendes)'], ['fx_7_echoes', 'FX 7 (ecos)'], ['fx_8_scifi', 'FX 8 (ciencia ficción)'],
+  ['sitar', 'Sitar'], ['banjo', 'Banjo'], ['shamisen', 'Shamisen'], ['koto', 'Koto'],
+  ['kalimba', 'Kalimba'], ['bagpipe', 'Gaita'], ['fiddle', 'Violín folk'], ['shanai', 'Shehnai'],
+  ['tinkle_bell', 'Campanita'], ['agogo', 'Agogó'], ['steel_drums', 'Steel drum'], ['woodblock', 'Caja china'],
+  ['taiko_drum', 'Taiko'], ['melodic_tom', 'Tom melódico'], ['synth_drum', 'Tambor sintetizado'], ['reverse_cymbal', 'Platillo al revés'],
+  ['guitar_fret_noise', 'Ruido de trastes'], ['breath_noise', 'Respiración'], ['seashore', 'Orilla del mar'], ['bird_tweet', 'Pájaros'],
+  ['telephone_ring', 'Teléfono'], ['helicopter', 'Helicóptero'], ['applause', 'Aplausos'], ['gunshot', 'Disparo']
+];
+export const FAMILIAS_GM = ['Pianos', 'Percusión afinada', 'Órganos y acordeones', 'Guitarras', 'Bajos', 'Cuerdas solistas', 'Conjuntos y coros', 'Metales',
+  'Saxos y lengüetas', 'Flautas', 'Sintes lead', 'Sintes pad', 'Efectos de sinte', 'Étnicos', 'Percusión', 'Efectos de sonido'];
+export const nombreGM = prog => `${String(prog + 1).padStart(3, '0')} ${GM[prog][1]}`;
+
+// Avisos de carga para la interfaz
+export const eventosMuestras = new EventTarget();
+const muestras = new Map();   // "banco/prog" -> { notas:[...], bufs: Map } cuando está lista
+const cargando = new Map();   // "banco/prog" -> Promise
+
+export function muestrasListas(banco, prog) { return muestras.get(banco + '/' + prog) || null; }
+
+function notaDeNombre(nom) {
+  const m = /^([A-G])(b|#)?(-?\d)$/.exec(nom);
+  if (!m) return null;
+  const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]];
+  return (+m[3] + 1) * 12 + base + (m[2] === 'b' ? -1 : m[2] === '#' ? 1 : 0);
+}
+
+export function cargarMuestras(ctx, banco, prog) {
+  const clave = banco + '/' + prog;
+  if (muestras.has(clave)) return Promise.resolve(muestras.get(clave));
+  if (cargando.has(clave)) return cargando.get(clave);
+  const nombre = GM[prog]?.[1] || '?';
+  const avisar = estado => eventosMuestras.dispatchEvent(new CustomEvent('carga', { detail: { clave, nombre, banco, estado } }));
+  avisar('cargando');
+  const pr = (async () => {
+    const resp = await fetch(`${URL_BANCOS}${banco}/${GM[prog][0]}-mp3.js`);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const txt = await resp.text();
+    const re = /"([A-G][b#]?-?\d)"\s*:\s*"data:audio\/[\w.+-]+;base64,([^"]+)"/g;
+    const tareas = [];
+    let x;
+    while ((x = re.exec(txt))) {
+      const nota = notaDeNombre(x[1]); if (nota === null) continue;
+      const b64 = x[2];
+      tareas.push((async () => {
+        const bin = atob(b64), u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        try { return [nota, await ctx.decodeAudioData(u.buffer)]; } catch (e) { return null; }
+      })());
+    }
+    const res = (await Promise.all(tareas)).filter(Boolean);
+    if (!res.length) throw new Error('sin muestras');
+    const obj = { notas: res.map(r => r[0]).sort((a, b) => a - b), bufs: new Map(res) };
+    muestras.set(clave, obj);
+    avisar('listo');
+    return obj;
+  })();
+  cargando.set(clave, pr);
+  pr.catch(e => { cargando.delete(clave); avisar('error'); console.warn('Muestras', clave, e); });
+  return pr;
+}
+
+// Sonido base para un instrumento real según su familia
+export function presetGM(prog, extra = {}) {
+  const fam = Math.floor(prog / 8);
+  const base = {
+    motor: 'gm', gmProg: prog, gmBanco: 'FluidR3_GM', gmNivel: 0.8,
+    // si las muestras todavía no llegaron, suena un tono suave de reemplazo
+    o1Onda: 'triangle', o1Nivel: 0.6, o2Nivel: 0, subNivel: 0, ruido: 0, fm: 0,
+    filtroTipo: 'lowpass', pendiente: 12, corte: 16000, reso: 0.5, envFiltro: 0, segTecla: 0, velFiltro: 0.25,
+    aA: 0.002, aD: 5, aS: 1, aR: 0.3, velAmp: 0.85, modo: 'poli', glide: 0,
+    lfoTono: 0, lfoFiltro: 0, lfoAmp: 0, lfoPan: 0, lfoVel: 5, modDestino: 'vibrato', modCantidad: 0.5,
+    dist: 0, coro: 0, eco: 0, reverb: 0.15, revTam: 2.2, eqGraves: 0, eqAgudos: 0, volumen: 0.85
+  };
+  if ([5, 6, 11].includes(fam)) Object.assign(base, { aR: 0.6, reverb: 0.25 });         // cuerdas, coros, pads
+  if (fam === 2 || fam === 7 || fam === 8 || fam === 9) Object.assign(base, { aR: 0.15 }); // órganos, vientos
+  if (fam === 0) Object.assign(base, { velFiltro: 0.45, corte: 9000, reverb: 0.18 });  // pianos: tocar suave = más oscuro
+  return { ...base, ...extra };
+}
+
+// Muchos tipos de piano (muestras reales + sintetizados)
+export const PRESETS_PIANO = {
+  'Piano de cola': presetGM(0),
+  'Piano de cola · sala de concierto': presetGM(0, { reverb: 0.42, revTam: 3.6 }),
+  'Piano de cola · íntimo': presetGM(0, { corte: 4500, velFiltro: 0.6, reverb: 0.08, eqAgudos: -3, aR: 0.45 }),
+  'Piano de cola · alta calidad (Musyng Kite)': presetGM(0, { gmBanco: 'MusyngKite' }),
+  'Piano de cola · cálido (FatBoy)': presetGM(0, { gmBanco: 'FatBoy' }),
+  'Piano brillante': presetGM(1),
+  'Piano pop brillante': presetGM(1, { eqAgudos: 4, eqGraves: 2, coro: 0.12, reverb: 0.2 }),
+  'Piano de cola eléctrico (CP-70)': presetGM(2, { coro: 0.2 }),
+  'Piano honky-tonk': presetGM(3),
+  'Piano de bar desafinado': presetGM(3, { coro: 0.45, coroVel: 0.4, reverb: 0.25 }),
+  'Piano eléctrico Rhodes': presetGM(4, { coro: 0.25 }),
+  'Rhodes con trémolo': presetGM(4, { lfoAmp: 0.4, lfoVel: 4.5, lfoPan: 0.4, reverb: 0.22 }),
+  'Rhodes MusyngKite': presetGM(4, { gmBanco: 'MusyngKite', coro: 0.2 }),
+  'Piano eléctrico DX7': presetGM(5, { coro: 0.2, reverb: 0.2 }),
+  'Piano lo-fi': presetGM(0, { corte: 2300, reso: 1.2, dist: 0.12, lfoTono: 7, lfoVel: 0.5, eqGraves: 3, eqAgudos: -4, reverb: 0.2 }),
+  'Piano ambient con eco': presetGM(0, { eco: 0.3, ecoTiempo: '1/4.', ecoRealim: 0.45, reverb: 0.5, revTam: 5.5, aR: 1.2 }),
+  'Piano de cine (pad + piano)': presetGM(0, { reverb: 0.55, revTam: 6, coro: 0.15, aR: 1.5 }),
+  'Clavecín': presetGM(6),
+  'Clavinet funk': presetGM(7, { dist: 0.08, eco: 0.1 }),
+  'Celesta': presetGM(8, { reverb: 0.35 }),
+  'Cajita de música': presetGM(10, { reverb: 0.4, eco: 0.15 }),
+  'Piano eléctrico FM (sintetizado)': { o1Onda: 'sine', o1Nivel: 1, o2Onda: 'sine', o2Oct: 1, o2Semi: 7, o2Nivel: 0.05, fm: 0.32, corte: 6000, reso: 0.5, envFiltro: 0, aA: 0.002, aD: 1.8, aS: 0.15, aR: 0.6, velAmp: 0.85, coro: 0.35, coroVel: 1.5, reverb: 0.2, lfoAmp: 0.12, lfoVel: 4.5, volumen: 1 },
+  'Piano sintetizado de los 80': { o1Onda: 'pulso', o1Nivel: 0.8, o2Onda: 'sawtooth', o2Oct: 1, o2Nivel: 0.25, corte: 1800, reso: 1, envFiltro: 0.45, fA: 0.001, fD: 0.6, fS: 0.1, aA: 0.002, aD: 1.5, aS: 0.2, aR: 0.4, coro: 0.5, reverb: 0.25, volumen: 0.9 }
+};

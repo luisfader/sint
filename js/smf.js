@@ -47,6 +47,7 @@ export function exportarMIDI(pistas, bpm, compas = 4) {
     const ev = [];
     const nombre = txt(p.nombre || 'Pista');
     ev.push({ tick: 0, orden: 0, datos: [0xff, 0x03, ...vlq(nombre.length), ...nombre] });
+    if (p.prog != null) ev.push({ tick: 0, orden: 0, datos: [0xc0 | c, p.prog & 127] });
     for (const n of p.notas) {
       const ti = Math.round(n.ini * PPQ), tf = Math.round((n.ini + n.dur) * PPQ);
       ev.push({ tick: ti, orden: 2, datos: [0x90 | c, n.nota & 127, Math.max(1, Math.min(127, Math.round(n.vel)))] });
@@ -110,6 +111,7 @@ export function importarMIDI(buffer) {
         const pila = C.abiertas[d1];
         if (pila && pila.length) { const n = pila.shift(); n.dur = Math.max(t - n.ini, 1 / 64); C.notas.push(n); }
       } else if (tipo === 0xb0) C.ccs.push({ t, cc: d1, val: d2 });
+      else if (tipo === 0xc0) { if (C.prog === undefined) C.prog = d1; }
       else if (tipo === 0xe0) C.bends.push({ t, val: (((d2 << 7) | d1) - 8192) / 8192 });
     }
     pos = fin;
@@ -117,7 +119,7 @@ export function importarMIDI(buffer) {
       for (const pila of Object.values(C.abiertas)) for (const n of pila) { n.dur = 0.5; C.notas.push(n); }
       if (!C.notas.length) continue;
       C.notas.sort((a, b) => a.ini - b.ini);
-      pistas.push({ nombre: (nombre || `Pista ${pistas.length + 1}`) + (Object.keys(porCanal).length > 1 ? ` (canal ${+c + 1})` : ''), canal: +c, notas: C.notas, ccs: C.ccs, bends: C.bends });
+      pistas.push({ nombre: (nombre || `Pista ${pistas.length + 1}`) + (Object.keys(porCanal).length > 1 ? ` (canal ${+c + 1})` : ''), canal: +c, prog: C.prog, notas: C.notas, ccs: C.ccs, bends: C.bends });
     }
   }
   return { bpm: bpm ? Math.round(bpm * 100) / 100 : null, pistas, formato };

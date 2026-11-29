@@ -6,7 +6,24 @@ Sintetizador polifónico que corre en el navegador. Conectás tu teclado MIDI po
 
 > Usá Chrome, Edge u Opera: son los navegadores que soportan Web MIDI. Sin teclado MIDI también podés tocar con el teclado de la compu o con el mouse.
 
-## Sonido
+## Instrumentos reales (General MIDI)
+- Están los **128 instrumentos típicos de MIDI** (General MIDI) con muestras reales: pianos, guitarras, bajos, violines, orquesta, coros, metales, saxos, flautas, instrumentos étnicos y efectos.
+- Hay **3 bancos de muestras** para elegir: FluidR3 (liviano), Musyng Kite (alta calidad) y FatBoy (cálido).
+- **23 tipos de piano**:
+  - de cola: de sala de concierto, íntimo, alta calidad y cálido
+  - brillante y pop
+  - CP-70
+  - honky-tonk y de bar
+  - Rhodes, Rhodes con trémolo y DX7
+  - lo-fi, ambient y de cine
+  - clavecín, clavinet, celesta y cajita de música
+  - pianos sintetizados
+- A los instrumentos reales se les puede aplicar todo el resto del sintetizador: filtro, envolventes, LFO y efectos.
+- Los *program change* de tu teclado eligen el instrumento General MIDI con ese número, como en cualquier equipo MIDI.
+- Al abrir un archivo .mid, cada pista suena con el instrumento que indica el archivo. Al exportar, se guarda el instrumento de cada pista.
+- Las muestras se bajan de internet la primera vez que usás cada instrumento.
+
+## Sintetizador
 - 2 osciladores con 10 formas de onda: sierra, cuadrada, triángulo, seno, pulso 25 % y 10 %, órgano, vocal, hueca y brillante.
 - **Unísono** de hasta 9 voces con desafinación y apertura estéreo, al estilo *supersaw*.
 - **FM** (el oscilador 2 modula al 1) para pianos eléctricos y campanas.
@@ -32,7 +49,7 @@ Sintetizador polifónico que corre en el navegador. Conectás tu teclado MIDI po
   - CC91 reverb
   - *Pitch bend*
   - *Aftertouch*, que funciona como rueda de modulación
-  - *Program change*, que cambia de sonido
+  - *Program change*, que elige el instrumento General MIDI
 - **Arpegiador** con 6 modos (arriba, abajo, arriba-abajo, como se tocó, al azar y acorde), 1 a 4 octavas, ritmos de 1/4 a 1/32 con tresillos, gate, swing y retención (*latch*).
 - **Acordes con una tecla**: mayor, menor, 7, maj7, m7, sus4, power, add9 y otros.
 - **Bloqueo de escala**: mayor, menor, pentatónicas, blues, dórica y frigia dominante. Las notas que se salen de la escala se corrigen solas.

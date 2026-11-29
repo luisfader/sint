@@ -1,7 +1,7 @@
 // ============================================================
 //  SINT — Aplicación: interfaz, MIDI, secuenciador, piano roll
 // ============================================================
-import { Sintetizador, PARAMS_DEF, PRESETS, ONDAS, presetAleatorio } from './motor.js';
+import { Sintetizador, PARAMS_DEF, PRESETS, PRESETS_PIANO, ONDAS, presetAleatorio, GM, FAMILIAS_GM, BANCOS, nombreGM, presetGM, eventosMuestras } from './motor.js';
 import { exportarMIDI, importarMIDI } from './smf.js';
 
 const $ = id => document.getElementById(id);
@@ -11,7 +11,7 @@ const nombreNota = n => NOMBRES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1)
 const esNegra = n => [1, 3, 6, 8, 10].includes(((n % 12) + 12) % 12);
 const COLORES = ['#ffb347', '#4fd1c5', '#ff6b8b', '#9d8cff', '#7ee081', '#5fb4ff', '#ffd95a', '#ff8a3d', '#c77dff', '#64e3a1', '#ff5e5e', '#a3c4ff'];
 const LOOKAHEAD = 0.12;
-const PRESET_INICIAL = 'Supersierra Trance';
+const PRESET_INICIAL = 'Piano de cola';
 
 // ---------------- estado ----------------
 const E = {
@@ -94,7 +94,7 @@ function nuevaPista(datos = {}) {
     nombre: datos.nombre || `Pista ${n + 1}`,
     color: datos.color || COLORES[n % COLORES.length],
     preset: datos.preset || PRESET_INICIAL,
-    params: { ...PARAMS_DEF, ...(datos.params || PRESETS[datos.preset || PRESET_INICIAL] || {}) },
+    params: { ...PARAMS_DEF, ...(datos.params || buscarPreset(datos.preset || PRESET_INICIAL) || {}) },
     notas: datos.notas || [], ccs: datos.ccs || [], bends: datos.bends || [],
     mute: !!datos.mute, solo: !!datos.solo, vol: datos.vol ?? 0.9, salida: 'interno'
   };
@@ -152,7 +152,11 @@ function renderPistas() {
     const sal = d.querySelector('.salida');
     sal.innerHTML = '<option value="interno">Sint interno</option>' + [...salidasMidi.values()].map(o => `<option value="${o.id}">→ ${o.name}</option>`).join('');
     sal.value = salidasMidi.has(p.salida) ? p.salida : 'interno';
-    sal.onchange = () => { soltarTodoEnVivo(); p.salida = sal.value; renderPistas(); };
+    sal.onchange = () => {
+      soltarTodoEnVivo(); p.salida = sal.value;
+      if (p.params.motor === 'gm') midiOutEnviar(p, [0xc0, p.params.gmProg & 127]);
+      renderPistas();
+    };
     cont.appendChild(d);
   });
   $('rollTitulo').textContent = 'Piano roll · ' + (pistaSel()?.nombre || '');
@@ -165,6 +169,9 @@ function renderPistas() {
 const pct = v => Math.round(v * 100) + '%';
 const seg = v => v < 1 ? Math.round(v * 1000) + 'ms' : v.toFixed(2) + 's';
 const ESPEC = {
+  gmNivel: { n: 'Nivel', min: 0, max: 1, f: pct },
+  gmTransp: { n: 'Transponer', min: -24, max: 24, paso: 1, f: v => (v > 0 ? '+' : '') + v + ' st' },
+  gmFino: { n: 'Afinación', min: -50, max: 50, paso: 1, f: v => v + '¢' },
   o1Oct: { n: 'Octava', min: -3, max: 3, paso: 1, f: v => (v > 0 ? '+' : '') + v },
   o1Semi: { n: 'Semitono', min: -12, max: 12, paso: 1, f: v => (v > 0 ? '+' : '') + v },
   o1Fino: { n: 'Fino', min: -50, max: 50, paso: 1, f: v => v + '¢' },
@@ -213,6 +220,9 @@ const ESPEC = {
   volumen: { n: 'Volumen', min: 0, max: 1, f: pct }
 };
 const OPCIONES = {
+  motor: [['sint', 'Sintetizador'], ['gm', 'Instrumento real (MIDI)']],
+  gmProg: GM.map((g, i) => [i, nombreGM(i)]),
+  gmBanco: BANCOS,
   o1Onda: ONDAS, o2Onda: ONDAS,
   subOnda: [['sine', 'Seno'], ['square', 'Cuadrada']],
   filtroTipo: [['lowpass', 'Pasa bajos'], ['highpass', 'Pasa altos'], ['bandpass', 'Pasa banda'], ['notch', 'Rechaza banda']],
@@ -222,8 +232,9 @@ const OPCIONES = {
   modo: [['poli', 'Polifónico'], ['mono', 'Mono'], ['legato', 'Legato']],
   ecoTiempo: ['1/2', '1/4.', '1/4', '1/4T', '1/8.', '1/8', '1/8T', '1/16.', '1/16', '1/16T'].map(x => [x, x])
 };
-const NOM_SELECT = { o1Onda: 'Onda', o2Onda: 'Onda', subOnda: 'Onda sub', filtroTipo: 'Tipo', pendiente: 'Pendiente', lfoOnda: 'Forma', modDestino: 'Rueda mod →', modo: 'Modo', ecoTiempo: 'Tiempo eco' };
+const NOM_SELECT = { motor: 'Motor', gmProg: 'Instrumento General MIDI', gmBanco: 'Banco de muestras', o1Onda: 'Onda', o2Onda: 'Onda', subOnda: 'Onda sub', filtroTipo: 'Tipo', pendiente: 'Pendiente', lfoOnda: 'Forma', modDestino: 'Rueda mod →', modo: 'Modo', ecoTiempo: 'Tiempo eco' };
 const MODULOS = [
+  ['INSTRUMENTO', ['motor', 'gmProg', 'gmBanco', 'gmNivel', 'gmTransp', 'gmFino']],
   ['OSCILADOR 1', ['o1Onda', 'o1Oct', 'o1Semi', 'o1Fino', 'o1Nivel', 'o1Voces', 'o1Detune', 'o1Ancho']],
   ['OSCILADOR 2', ['o2Onda', 'o2Oct', 'o2Semi', 'o2Fino', 'o2Nivel', 'o2Voces', 'fm']],
   ['SUB · RUIDO', ['subOnda', 'subNivel', 'ruido']],
@@ -315,8 +326,11 @@ function crearSelector(k) {
   const d = document.createElement('div');
   d.className = 'selector';
   const s = document.createElement('select');
-  s.innerHTML = OPCIONES[k].map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-  s.onchange = () => setParam(k, k === 'pendiente' ? +s.value : s.value);
+  if (k === 'gmProg') {
+    s.innerHTML = FAMILIAS_GM.map((f, fi) => `<optgroup label="${f}">` + GM.slice(fi * 8, fi * 8 + 8).map((g, j) => `<option value="${fi * 8 + j}">${nombreGM(fi * 8 + j)}</option>`).join('') + '</optgroup>').join('');
+    s.style.maxWidth = '210px';
+  } else s.innerHTML = OPCIONES[k].map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+  s.onchange = () => setParam(k, (k === 'pendiente' || k === 'gmProg') ? +s.value : s.value);
   d.appendChild(s);
   const n = document.createElement('span'); n.className = 'nom'; n.textContent = NOM_SELECT[k] || k;
   d.appendChild(n);
@@ -332,6 +346,7 @@ function construirPanel() {
     const m = document.createElement('div');
     m.className = 'modulo';
     m.innerHTML = `<h4>${titulo}</h4><div class="controles"></div>`;
+    if (['OSCILADOR 1', 'OSCILADOR 2', 'SUB · RUIDO'].includes(titulo)) m.dataset.solo = 'sint';
     const c = m.querySelector('.controles');
     for (const k of claves) c.appendChild(OPCIONES[k] ? crearSelector(k) : crearPerilla(k));
     if (env) {
@@ -362,6 +377,12 @@ function refrescarPanel() {
   const p = pistaSel(); if (!p) return;
   for (const k in controles) controles[k].actualizar(p.params[k]);
   dibujarEnv('f'); dibujarEnv('a');
+  refrescarModo();
+}
+function refrescarModo() {
+  const gm = pistaSel().params.motor === 'gm';
+  document.querySelectorAll('[data-solo="sint"]').forEach(m => m.classList.toggle('apagado', gm));
+  ['gmProg', 'gmBanco', 'gmNivel', 'gmTransp', 'gmFino'].forEach(k => controles[k]?.el.classList.toggle('apagado', !gm));
 }
 
 function setParam(k, v, desdeMidi = false) {
@@ -370,6 +391,16 @@ function setParam(k, v, desdeMidi = false) {
   sintDe(p)?.set(k, v);
   controles[k]?.actualizar(v);
   if (/^[fa][ADSR]$/.test(k)) dibujarEnv(k[0]);
+  if (k === 'motor') refrescarModo();
+  if (k === 'gmProg' || (k === 'motor' && v === 'gm')) {
+    if (k === 'motor') { setParam('gmProg', p.params.gmProg); return; }
+    // al elegir otro instrumento, se toma su sonido base (sin perder el banco)
+    p.params = { ...PARAMS_DEF, ...presetGM(v, { gmBanco: p.params.gmBanco }) };
+    p.preset = nombreGM(v);
+    sintDe(p)?.cargar(p.params);
+    refrescarPanel(); refrescarSelectPreset(); renderPistasSuave(); guardar();
+    return;
+  }
   if (!p.preset.endsWith('*')) { p.preset += ' *'; refrescarSelectPreset(); renderPistasSuave(); }
   guardar();
 }
@@ -401,24 +432,44 @@ function pintarMapeos() {
 // ============================================================
 let presetsUsuario = {};
 try { presetsUsuario = JSON.parse(localStorage.getItem('sint.presets') || '{}'); } catch (e) { }
-const listaPresets = () => [...Object.keys(PRESETS).map(n => ['f', n]), ...Object.keys(presetsUsuario).map(n => ['u', n])];
+const GM_NOMBRES = GM.map((g, i) => nombreGM(i));
+const listaPresets = () => [
+  ...Object.keys(PRESETS_PIANO).map(n => ['p', n]),
+  ...Object.keys(PRESETS).map(n => ['f', n]),
+  ...GM_NOMBRES.map(n => ['g', n]),
+  ...Object.keys(presetsUsuario).map(n => ['u', n])
+];
+function datosDe(tipo, nombre) {
+  if (tipo === 'p') return PRESETS_PIANO[nombre];
+  if (tipo === 'f') return PRESETS[nombre];
+  if (tipo === 'u') return presetsUsuario[nombre];
+  if (tipo === 'g') { const i = GM_NOMBRES.indexOf(nombre); return i >= 0 ? presetGM(i) : null; }
+  return null;
+}
+function buscarPreset(nombre) {
+  const e = listaPresets().find(([, n]) => n === nombre);
+  return e ? datosDe(e[0], e[1]) : null;
+}
 
 function refrescarSelectPreset() {
   const s = $('selPreset');
-  const fab = Object.keys(PRESETS).map(n => `<option value="f:${n}">${n}</option>`).join('');
-  const mios = Object.keys(presetsUsuario).map(n => `<option value="u:${n}">${n}</option>`).join('');
+  const opt = (t, n) => `<option value="${t}:${n.replace(/"/g, '&quot;')}">${n}</option>`;
+  const pianos = Object.keys(PRESETS_PIANO).map(n => opt('p', n)).join('');
+  const fab = Object.keys(PRESETS).map(n => opt('f', n)).join('');
+  const gm = FAMILIAS_GM.map((f, fi) => `<optgroup label="MIDI · ${f}">` + GM_NOMBRES.slice(fi * 8, fi * 8 + 8).map(n => opt('g', n)).join('') + '</optgroup>').join('');
+  const mios = Object.keys(presetsUsuario).map(n => opt('u', n)).join('');
   const p = pistaSel();
   const actual = p?.preset || '';
   const base = actual.replace(/ \*$/, '');
-  let extra = '';
-  const existe = PRESETS[base] || presetsUsuario[base];
-  if (!existe || actual.endsWith('*')) extra = `<option value="actual">${actual}</option>`;
-  s.innerHTML = extra + `<optgroup label="De fábrica">${fab}</optgroup>` + (mios ? `<optgroup label="Mis sonidos">${mios}</optgroup>` : '');
-  s.value = extra ? 'actual' : (presetsUsuario[base] ? 'u:' : 'f:') + base;
+  const e = listaPresets().find(([, n]) => n === base);
+  const extra = (!e || actual.endsWith('*')) ? `<option value="actual">${actual}</option>` : '';
+  s.innerHTML = extra + `<optgroup label="🎹 Pianos">${pianos}</optgroup>` + (mios ? `<optgroup label="⭐ Mis sonidos">${mios}</optgroup>` : '') +
+    `<optgroup label="🎛 Sintetizador">${fab}</optgroup>` + gm;
+  s.value = extra ? 'actual' : e[0] + ':' + base;
 }
 
 function cargarPreset(tipo, nombre) {
-  const datos = tipo === 'u' ? presetsUsuario[nombre] : PRESETS[nombre];
+  const datos = datosDe(tipo, nombre);
   if (!datos) return;
   aplicarSonido(nombre, datos);
 }
@@ -633,7 +684,11 @@ function recibirMidi(msg, idEntrada) {
     const v = clamp((((d2 << 7) | d1) - 8192) / 8191, -1, 1);
     bendVivo(v); $('ruedaBend').value = v;
   }
-  else if (tipo === 0xc0) { presetPorIndice(d1); info(`Program change ${d1 + 1}`); }
+  else if (tipo === 0xc0) {
+    const banco = pistaSel().params.motor === 'gm' ? pistaSel().params.gmBanco : 'FluidR3_GM';
+    aplicarSonido(nombreGM(d1), presetGM(d1, { gmBanco: banco }));
+    info(`Program change ${d1 + 1}: ${GM[d1][1]}`);
+  }
   else if (tipo === 0xd0) { /* aftertouch: lo usamos como rueda de modulación */ modVivo(d1 / 127); }
 }
 function info(t) { if (!aprendiendo) $('msgMidi').textContent = t; }
@@ -1464,7 +1519,7 @@ function cuadro() {
 function exportarMid() {
   const conNotas = E.pistas.filter(p => p.notas.length);
   if (!conNotas.length) return aviso('Todavía no grabaste nada');
-  const datos = exportarMIDI(conNotas.map(p => ({ nombre: p.nombre, notas: p.notas, ccs: p.ccs, bends: p.bends })), E.bpm, E.compas);
+  const datos = exportarMIDI(conNotas.map(p => ({ nombre: p.nombre, notas: p.notas, ccs: p.ccs, bends: p.bends, prog: p.params.motor === 'gm' ? p.params.gmProg : null })), E.bpm, E.compas);
   const fecha = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   descargar(`sint-${fecha}.mid`, datos, 'audio/midi');
   aviso('Archivo MIDI descargado ✓');
@@ -1484,10 +1539,13 @@ async function importarMid(file) {
       sints.clear(); E.pistas = [];
       if (r.bpm) setBpm(r.bpm);
     }
-    const sonidos = ['Piano eléctrico FM', 'Bajo Moog', 'Pad cálido', 'Pluck brillante', 'Lead chillón', 'Cuerdas analógicas', 'Órgano de rock', 'Campanas de cristal'];
-    r.pistas.forEach((t, i) => {
-      const preset = t.canal === 9 ? 'Percusión sintética' : sonidos[i % sonidos.length];
-      nuevaPista({ nombre: t.nombre, preset, notas: t.notas, ccs: t.ccs, bends: t.bends });
+    r.pistas.forEach(t => {
+      // el archivo dice qué instrumento General MIDI usa cada canal (si no dice nada, es piano)
+      if (t.canal === 9) nuevaPista({ nombre: t.nombre, preset: 'Percusión sintética', notas: t.notas, ccs: t.ccs, bends: t.bends });
+      else {
+        const prog = t.prog ?? 0;
+        nuevaPista({ nombre: t.nombre, preset: nombreGM(prog), params: presetGM(prog), notas: t.notas, ccs: t.ccs, bends: t.bends });
+      }
     });
     E.sel = modo === 'reemplazar' ? 0 : E.pistas.length - r.pistas.length;
     renderPistas(); refrescarPanel(); refrescarSelectPreset(); guardar();
@@ -1595,7 +1653,7 @@ function conectarControles() {
   $('btnNuevaPista').onclick = () => {
     if (E.pistas.length >= 16) return aviso('Máximo 16 pistas');
     instantanea();
-    const sonidos = ['Bajo Moog', 'Pad cálido', 'Piano eléctrico FM', 'Pluck brillante', 'Lead chillón', 'Cuerdas analógicas'];
+    const sonidos = ['033 Bajo eléctrico (dedos)', '049 Orquesta de cuerdas 1', 'Piano eléctrico Rhodes', '025 Guitarra criolla (nylon)', 'Pad cálido', 'Bajo Moog'];
     nuevaPista({ preset: sonidos[(E.pistas.length - 1) % sonidos.length] });
     E.sel = E.pistas.length - 1;
     renderPistas(); refrescarPanel(); refrescarSelectPreset(); guardar();
@@ -1622,6 +1680,12 @@ function conectarControles() {
 
   // presets
   $('selPreset').onchange = e => { const v = e.target.value; if (v === 'actual') return; cargarPreset(v[0], v.slice(2)); };
+  eventosMuestras.addEventListener('carga', e => {
+    const d = e.detail;
+    if (d.estado === 'cargando') aviso(`Cargando ${d.nombre}…`);
+    else if (d.estado === 'listo') aviso(`${d.nombre} listo ✓`);
+    else aviso(`No se pudo bajar «${d.nombre}» (¿sin internet?). Suena un tono de reemplazo.`);
+  });
   $('btnPresetAnt').onclick = () => presetPorIndice(indicePresetActual() - 1);
   $('btnPresetSig').onclick = () => presetPorIndice(indicePresetActual() + 1);
   $('btnGuardarPreset').onclick = async () => {
@@ -1629,7 +1693,7 @@ function conectarControles() {
     let nombre = await preguntar('Nombre del sonido', p.preset.replace(/ \*$/, '').replace(/^🎲 /, ''));
     if (!nombre) return;
     nombre = nombre.trim();
-    if (PRESETS[nombre]) nombre += ' (mío)';
+    if (PRESETS[nombre] || PRESETS_PIANO[nombre] || GM_NOMBRES.includes(nombre)) nombre += ' (mío)';
     presetsUsuario[nombre] = { ...p.params };
     localStorage.setItem('sint.presets', JSON.stringify(presetsUsuario));
     p.preset = nombre;

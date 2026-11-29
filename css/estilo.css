@@ -134,7 +134,7 @@ input[type=range] { accent-color: var(--ambar); }
 .perilla.aprender svg { filter: drop-shadow(0 0 4px var(--cian)); }
 .perilla.objetivo svg { filter: drop-shadow(0 0 8px var(--cian)) brightness(1.4); }
 .selector { display: flex; flex-direction: column; align-items: center; gap: 3px; margin: 4px 4px 0; }
-.selector select { font-size: 11px; max-width: 110px; }
+.selector select { font-size: 11px; max-width: 150px; }
 .selector .nom { font-size: 10px; color: var(--tenue); }
 
 /* ---------- interpretación ---------- */
@@ -182,3 +182,6 @@ input.vertical { writing-mode: vertical-lr; direction: rtl; height: 90px; width:
   .roll-barra .ayuda { display: none; }
   #osciloscopio { width: 100%; }
 }
+
+.modulo.apagado { opacity: .32; filter: grayscale(.7); }
+.perilla.apagado, .selector.apagado { opacity: .3; pointer-events: none; }
