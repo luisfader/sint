@@ -63,14 +63,18 @@ function descargar(nombre, datos, tipo) {
 // ============================================================
 function iniciarAudio() {
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-  master = ctx.createGain(); master.gain.value = 0.9;
+  master = ctx.createGain(); master.gain.value = 1.3;
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -8; comp.knee.value = 8; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
   analizador = ctx.createAnalyser(); analizador.fftSize = 2048;
-  master.connect(comp); comp.connect(analizador); analizador.connect(ctx.destination);
+  // limitador final: deja subir el volumen sin que se sature
+  const lim = ctx.createDynamicsCompressor();
+  lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
+  master.connect(comp); comp.connect(lim); lim.connect(analizador); analizador.connect(ctx.destination);
   destinoGrab = ctx.createMediaStreamDestination(); analizador.connect(destinoGrab);
   metroGain = ctx.createGain(); metroGain.gain.value = 0.5; metroGain.connect(ctx.destination);
   for (const p of E.pistas) crearSint(p);
+  window.SINT = { ctx, analizador };
   setInterval(planificador, 25);
   requestAnimationFrame(cuadro);
 }
@@ -169,7 +173,7 @@ function renderPistas() {
 const pct = v => Math.round(v * 100) + '%';
 const seg = v => v < 1 ? Math.round(v * 1000) + 'ms' : v.toFixed(2) + 's';
 const ESPEC = {
-  gmNivel: { n: 'Nivel', min: 0, max: 1, f: pct },
+  gmNivel: { n: 'Nivel', min: 0, max: 2, f: pct },
   gmTransp: { n: 'Transponer', min: -24, max: 24, paso: 1, f: v => (v > 0 ? '+' : '') + v + ' st' },
   gmFino: { n: 'Afinación', min: -50, max: 50, paso: 1, f: v => v + '¢' },
   o1Oct: { n: 'Octava', min: -3, max: 3, paso: 1, f: v => (v > 0 ? '+' : '') + v },

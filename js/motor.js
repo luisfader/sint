@@ -159,7 +159,8 @@ class Voz {
     s.bendFuente.connect(src.detune);
     s.lfoTonoG.connect(src.detune);
     this.gMuestra = ctx.createGain();
-    this.gMuestra.gain.value = p.gmNivel * 2.2;
+    this.gMuestra.gain.value = p.gmNivel * 1.8 * m.norma;
+    this.norma = m.norma;
     src.connect(this.gMuestra); this.gMuestra.connect(this.mezcla);
     this.oscs.push(src);
   }
@@ -354,7 +355,7 @@ class Voz {
       if (this.f2) this.f2.Q.setTargetAtTime(q, t, 0.02);
     } else if (k === 'filtroTipo') {
       this.f1.type = p.filtroTipo; if (this.f2) this.f2.type = p.filtroTipo;
-    } else if (k === 'gmNivel' && this.gMuestra) this.gMuestra.gain.setTargetAtTime(p.gmNivel * 2.2, t, 0.02);
+    } else if (k === 'gmNivel' && this.gMuestra) this.gMuestra.gain.setTargetAtTime(p.gmNivel * 1.8 * this.norma, t, 0.02);
     else if (k === 'o1Nivel' && this.g1) this.g1.gain.setTargetAtTime(p.o1Nivel, t, 0.02);
     else if (k === 'o2Nivel' && this.g2) this.g2.gain.setTargetAtTime(p.o2Nivel, t, 0.02);
     else if (k === 'subNivel' && this.gSub) this.gSub.gain.setTargetAtTime(p.subNivel * 0.8, t, 0.02);
@@ -505,7 +506,7 @@ export class Sintetizador {
     this.trem = ctx.createGain();
     this.trem.connect(this.efectos.entrada);
     this.busVoces = ctx.createGain();
-    this.busVoces.gain.value = 0.35;
+    this.busVoces.gain.value = 0.5;
     this.busVoces.connect(this.trem);
 
     // Pitch bend
@@ -795,7 +796,13 @@ export function cargarMuestras(ctx, banco, prog) {
     }
     const res = (await Promise.all(tareas)).filter(Boolean);
     if (!res.length) throw new Error('sin muestras');
-    const obj = { notas: res.map(r => r[0]).sort((a, b) => a - b), bufs: new Map(res) };
+    // normalizar: los bancos vienen grabados muy bajos; se lleva el pico del instrumento a 1
+    let pico = 0;
+    for (const [, b] of res) for (let c = 0; c < b.numberOfChannels; c++) {
+      const d = b.getChannelData(c);
+      for (let i = 0; i < d.length; i += 3) { const v = Math.abs(d[i]); if (v > pico) pico = v; }
+    }
+    const obj = { notas: res.map(r => r[0]).sort((a, b) => a - b), bufs: new Map(res), norma: pico > 0.001 ? Math.min(12, 1 / pico) : 1 };
     muestras.set(clave, obj);
     avisar('listo');
     return obj;
@@ -813,9 +820,9 @@ export function presetGM(prog, extra = {}) {
     // si las muestras todavía no llegaron, suena un tono suave de reemplazo
     o1Onda: 'triangle', o1Nivel: 0.6, o2Nivel: 0, subNivel: 0, ruido: 0, fm: 0,
     filtroTipo: 'lowpass', pendiente: 12, corte: 16000, reso: 0.5, envFiltro: 0, segTecla: 0, velFiltro: 0.25,
-    aA: 0.002, aD: 5, aS: 1, aR: 0.3, velAmp: 0.85, modo: 'poli', glide: 0,
+    aA: 0.002, aD: 5, aS: 1, aR: 0.3, velAmp: 0.6, modo: 'poli', glide: 0,
     lfoTono: 0, lfoFiltro: 0, lfoAmp: 0, lfoPan: 0, lfoVel: 5, modDestino: 'vibrato', modCantidad: 0.5,
-    dist: 0, coro: 0, eco: 0, reverb: 0.15, revTam: 2.2, eqGraves: 0, eqAgudos: 0, volumen: 0.85
+    dist: 0, coro: 0, eco: 0, reverb: 0.15, revTam: 2.2, eqGraves: 0, eqAgudos: 0, volumen: 0.9
   };
   if ([5, 6, 11].includes(fam)) Object.assign(base, { aR: 0.6, reverb: 0.25 });         // cuerdas, coros, pads
   if (fam === 2 || fam === 7 || fam === 8 || fam === 9) Object.assign(base, { aR: 0.15 }); // órganos, vientos
