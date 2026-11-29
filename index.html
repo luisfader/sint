@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SINT — Sintetizador y grabador MIDI · Luis Fader</title>
+<meta name="description" content="Sintetizador polifónico en el navegador: conectá tu teclado MIDI, tocá, arpegiá y grabá en MIDI multipista.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%2314161c'/><path d='M8 40 Q20 8 32 32 T56 24' stroke='%23ffb347' stroke-width='6' fill='none' stroke-linecap='round'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/estilo.css">
+</head>
+<body>
+
+<div id="portada" class="portada">
+  <div class="portada-caja">
+    <div class="logo grande">SINT<span>·</span></div>
+    <p>Sintetizador polifónico y grabador MIDI multipista</p>
+    <button id="btnEncender" class="btn-encender">⏻ Encender</button>
+    <p class="nota">Conectá tu teclado MIDI antes o después: se detecta solo.<br>Funciona mejor en Chrome, Edge u Opera (Web MIDI).</p>
+  </div>
+</div>
+
+<header class="cabecera">
+  <div class="logo">SINT<span>·</span><small>Luis Fader</small></div>
+
+  <div class="midi-caja">
+    <span id="ledMidi" class="led"></span>
+    <label>Entrada MIDI
+      <select id="selEntrada"><option value="todas">Todas</option></select>
+    </label>
+    <label>Canal
+      <select id="selCanal"><option value="omni">Omni</option></select>
+    </label>
+    <label>Velocidad
+      <select id="selCurva">
+        <option value="lineal">Lineal</option>
+        <option value="suave">Suave (más fuerte)</option>
+        <option value="dura">Dura (más dinámica)</option>
+        <option value="fija">Fija (100)</option>
+      </select>
+    </label>
+    <label>Transponer
+      <input id="numTransp" type="number" min="-36" max="36" value="0">
+    </label>
+    <button id="btnLearn" class="btn" title="Asigná perillas de tu controlador: activá, hacé clic en una perilla y mové un control físico">🎛 MIDI Learn</button>
+    <span id="msgMidi" class="msg-midi">Sin MIDI todavía</span>
+  </div>
+</header>
+
+<section class="transporte">
+  <div class="grupo">
+    <button id="btnInicio" class="btn-t" title="Ir al inicio (Inicio)">⏮</button>
+    <button id="btnPlay" class="btn-t" title="Reproducir / Parar (Espacio)">▶</button>
+    <button id="btnStop" class="btn-t" title="Parar">■</button>
+    <button id="btnRec" class="btn-t rec" title="Grabar MIDI en la pista elegida (R)">●</button>
+    <div id="posicion" class="lcd">001 : 1 : 000</div>
+  </div>
+  <div class="grupo">
+    <label>BPM <input id="numBpm" type="number" min="30" max="300" step="1" value="120"></label>
+    <button id="btnTap" class="btn" title="Tocá varias veces al tempo">Tap</button>
+    <label>Compás
+      <select id="selCompas"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option><option value="5">5/4</option><option value="6">6/4</option><option value="7">7/4</option></select>
+    </label>
+    <label class="chk"><input id="chkMetro" type="checkbox" checked> Metrónomo</label>
+    <label>Cuenta previa
+      <select id="selCuenta"><option value="0">No</option><option value="1" selected>1 compás</option><option value="2">2 compases</option></select>
+    </label>
+  </div>
+  <div class="grupo">
+    <label class="chk"><input id="chkLoop" type="checkbox"> Bucle</label>
+    <label>de <input id="numLoopIni" type="number" min="1" value="1"></label>
+    <label>a <input id="numLoopFin" type="number" min="2" value="5"></label>
+    <label class="chk" title="Si está apagado, la grabación reemplaza lo que había"><input id="chkSobre" type="checkbox" checked> Sobregrabar</label>
+    <label class="chk"><input id="chkCuantAuto" type="checkbox"> Cuantizar al grabar</label>
+  </div>
+  <div class="grupo">
+    <label>Grilla
+      <select id="selGrilla">
+        <option value="1">1/4</option><option value="0.5">1/8</option><option value="0.3333333">1/8 tresillo</option>
+        <option value="0.25" selected>1/16</option><option value="0.1666667">1/16 tresillo</option><option value="0.125">1/32</option>
+      </select>
+    </label>
+    <label>Fuerza <input id="numFuerza" type="number" min="0" max="100" value="100" step="10">%</label>
+    <button id="btnCuant" class="btn" title="Cuantizar las notas seleccionadas (o toda la pista)">Cuantizar</button>
+    <button id="btnDeshacer" class="btn" title="Deshacer (Ctrl+Z)">↶</button>
+    <button id="btnRehacer" class="btn" title="Rehacer (Ctrl+Y)">↷</button>
+  </div>
+  <div class="grupo">
+    <button id="btnExpMidi" class="btn acento" title="Descargar todas las pistas como archivo .mid">⬇ Exportar .mid</button>
+    <button id="btnImpMidi" class="btn" title="Abrir un archivo .mid">⬆ Abrir .mid</button>
+    <button id="btnProyecto" class="btn" title="Guardar / abrir proyecto completo (sonidos incluidos)">💾 Proyecto</button>
+    <button id="btnAudio" class="btn" title="Grabar lo que suena como audio">🎙 Grabar audio</button>
+    <button id="btnPanico" class="btn peligro" title="Cortar todas las notas">¡Pánico!</button>
+  </div>
+</section>
+
+<main class="estudio">
+  <aside class="pistas">
+    <div class="pistas-cab">
+      <h3>Pistas</h3>
+      <button id="btnNuevaPista" class="btn">+ Pista</button>
+    </div>
+    <div id="listaPistas"></div>
+  </aside>
+  <section class="roll-caja">
+    <div class="roll-barra">
+      <span id="rollTitulo">Piano roll</span>
+      <span class="ayuda">Doble clic: nota nueva · Arrastrar: mover · Borde derecho: largo · Alt+arrastrar: velocidad · Supr: borrar · Rueda: desplazar · Ctrl+rueda: zoom · Clic en la regla: ubicar · Mayús+arrastrar en la regla: bucle</span>
+      <label class="chk"><input id="chkSeguir" type="checkbox" checked> Seguir</label>
+      <button id="btnZoomMenos" class="btn chico">−</button><button id="btnZoomMas" class="btn chico">+</button>
+      <button id="btnBorrarPista" class="btn chico peligro" title="Borrar todas las notas de la pista">Vaciar pista</button>
+    </div>
+    <div class="roll-lienzo"><canvas id="roll"></canvas></div>
+  </section>
+</main>
+
+<section class="presets">
+  <span class="etiqueta">SONIDO DE LA PISTA</span>
+  <button id="btnPresetAnt" class="btn chico">◀</button>
+  <select id="selPreset"></select>
+  <button id="btnPresetSig" class="btn chico">▶</button>
+  <button id="btnGuardarPreset" class="btn">Guardar sonido</button>
+  <button id="btnBorrarPreset" class="btn">Borrar</button>
+  <button id="btnAleatorio" class="btn acento">🎲 Sorprendeme</button>
+  <button id="btnExpPresets" class="btn chico" title="Exportar tus sonidos">⬇</button>
+  <button id="btnImpPresets" class="btn chico" title="Importar sonidos">⬆</button>
+  <span id="lblPista" class="lbl-pista"></span>
+</section>
+
+<section id="panelSint" class="panel-sint"></section>
+
+<section class="interpretacion">
+  <div class="modulo">
+    <h4>ARPEGIADOR</h4>
+    <div class="fila">
+      <label class="chk"><input id="arpOn" type="checkbox"> Activo</label>
+      <label class="chk"><input id="arpLatch" type="checkbox"> Retener</label>
+    </div>
+    <div class="fila">
+      <label>Modo <select id="arpModo">
+        <option value="arriba">Arriba</option><option value="abajo">Abajo</option><option value="arribaAbajo">Arriba-abajo</option>
+        <option value="tocado">Como se tocó</option><option value="azar">Al azar</option><option value="acorde">Acorde</option>
+      </select></label>
+      <label>Octavas <select id="arpOct"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+    </div>
+    <div class="fila">
+      <label>Ritmo <select id="arpDiv">
+        <option value="1">1/4</option><option value="0.5">1/8</option><option value="0.3333333">1/8T</option>
+        <option value="0.25" selected>1/16</option><option value="0.1666667">1/16T</option><option value="0.125">1/32</option>
+      </select></label>
+      <label>Gate <input id="arpGate" type="range" min="0.1" max="1" step="0.05" value="0.7"></label>
+      <label>Swing <input id="arpSwing" type="range" min="0" max="0.6" step="0.02" value="0"></label>
+    </div>
+  </div>
+  <div class="modulo">
+    <h4>ACORDES Y ESCALA</h4>
+    <div class="fila">
+      <label>Una tecla = <select id="selAcorde">
+        <option value="">Nota sola</option><option value="0,4,7">Mayor</option><option value="0,3,7">Menor</option>
+        <option value="0,4,7,10">7</option><option value="0,4,7,11">Maj7</option><option value="0,3,7,10">m7</option>
+        <option value="0,5,7">Sus4</option><option value="0,7">Quinta (power)</option><option value="0,7,12">Power + octava</option>
+        <option value="0,12">Octavas</option><option value="0,4,7,14">Add9</option><option value="0,3,6">Disminuido</option>
+      </select></label>
+    </div>
+    <div class="fila">
+      <label>Escala <select id="selEscala">
+        <option value="">Libre (cromática)</option>
+        <option value="0,2,4,5,7,9,11">Mayor</option><option value="0,2,3,5,7,8,10">Menor natural</option>
+        <option value="0,2,3,5,7,8,11">Menor armónica</option><option value="0,3,5,7,10">Pentatónica menor</option>
+        <option value="0,2,4,7,9">Pentatónica mayor</option><option value="0,3,5,6,7,10">Blues</option>
+        <option value="0,2,3,5,7,9,10">Dórica</option><option value="0,1,4,5,7,8,10">Frigia dominante</option>
+      </select></label>
+      <label>Tónica <select id="selTonica"></select></label>
+    </div>
+    <p class="ayuda">Con una escala elegida, las notas que se salen se corrigen a la más cercana.</p>
+  </div>
+  <div class="modulo ruedas">
+    <h4>RUEDAS</h4>
+    <div class="ruedas-caja">
+      <div><input id="ruedaBend" type="range" min="-1" max="1" step="0.01" value="0" class="vertical"><span>Bend</span></div>
+      <div><input id="ruedaMod" type="range" min="0" max="1" step="0.01" value="0" class="vertical"><span>Mod</span></div>
+      <div class="pedal-caja"><button id="btnPedal" class="btn">Pedal</button><span id="infoOct">Oct PC: 4</span><span id="infoVel">Vel PC: 100</span></div>
+    </div>
+  </div>
+  <div class="modulo osc-modulo">
+    <h4>OSCILOSCOPIO <small>(clic: espectro)</small></h4>
+    <canvas id="osciloscopio" width="360" height="120"></canvas>
+  </div>
+</section>
+
+<section class="teclado-caja">
+  <div class="teclado-barra">
+    <button id="btnTecOctMenos" class="btn chico">◀ Oct</button>
+    <span id="lblTeclado">C2 – C7</span>
+    <button id="btnTecOctMas" class="btn chico">Oct ▶</button>
+    <span class="ayuda">Teclado de la compu: A W S E D F T G Y H U J K O L P · Z/X octava · C/V velocidad · Espacio play · R grabar. En el teclado de pantalla, más abajo = más fuerte.</span>
+  </div>
+  <div id="teclado" class="teclado"></div>
+</section>
+
+<footer class="pie">SINT · hecho para Luis Fader · Web Audio + Web MIDI · todo queda guardado en este navegador</footer>
+
+<input id="archivoMidi" type="file" accept=".mid,.midi,audio/midi" hidden>
+<input id="archivoPresets" type="file" accept=".json" hidden>
+<input id="archivoProyecto" type="file" accept=".json" hidden>
+
+<div id="dialogo" class="dialogo oculto"></div>
+<div id="aviso" class="aviso"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
